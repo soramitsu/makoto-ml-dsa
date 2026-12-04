@@ -323,24 +323,11 @@ fn transform(a: &mut [u32; 256], inverse: bool) {
         }
     }
 }
-fn absorb_prefix(h: &mut sha3::Hasher, bytes: &[u8], used: usize) {
-    if used == bytes.len() {
-        sha3::update(&mut h, &bytes);
-        return;
-    }
-    let mut i: usize = 0;
-    while i < used
-        decreases used - i
-    {
-        let b = [bytes[i]];
-        sha3::update(&mut h, &b);
-        i += 1;
-    }
-}
 fn message_digest(
     key: &[u8; 1952],
     message: &[u8],
-    used: usize,
+    start: usize,
+    end: usize,
     context: &[u8],
     context_len: usize,
 ) -> [u8; 64] {
@@ -351,8 +338,9 @@ fn message_digest(
     sha3::update(&mut h, &tr);
     let domain = [0u8, context_len as u8];
     sha3::update(&mut h, &domain);
-    absorb_prefix(&mut h, &context, context_len);
-    absorb_prefix(&mut h, &message, used);
+    let ctx_ok = sha3::update_range(&mut h, &context, 0, context_len);
+    let msg_ok = sha3::update_range(&mut h, &message, start, end);
+    assert ctx_ok && msg_ok;
     let mut mu = [0u8; 64];
     let done = sha3::finalize(&h, &mut mu);
     assert done;
@@ -598,7 +586,19 @@ pub fn verify(
     context_len: usize,
     sig: &[u8; 3309],
 ) -> bool {
-    if used > message.len()
+    verify_range(&key, &message, 0, used, &context, context_len, &sig)
+}
+
+pub fn verify_range(
+    key: &[u8; 1952],
+    message: &[u8],
+    start: usize,
+    end: usize,
+    context: &[u8],
+    context_len: usize,
+    sig: &[u8; 3309],
+) -> bool {
+    if start > end || end > message.len()
         || context_len > 255
         || context_len > context.len()
         || !nonzero(&key)
@@ -633,7 +633,7 @@ pub fn verify(
         rho[i] = key[i];
         i += 1;
     }
-    let mu = message_digest(&key, &message, used, &context, context_len);
+    let mu = message_digest(&key, &message, start, end, &context, context_len);
     let mut h = sha3::new(Algorithm::Shake256);
     sha3::update(&mut h, &mu);
     i = 0;
@@ -683,4 +683,15 @@ fn reject_hint_padding_and_response_norm() {
     let mut z = [0u32; 256];
     let ok = decode_z(&sig, 0, &mut z);
     assert !ok;
+}
+
+#[test]
+fn verification_checks_message_range_before_reading() {
+    let key = [0u8; 1952];
+    let sig = [0u8; 3309];
+    let message = [1u8; 3];
+    let ctx = [0u8; 0];
+    let reversed = verify_range(&key, &message, 2, 1, &ctx, 0, &sig);
+    let outside = verify_range(&key, &message, 1, 4, &ctx, 0, &sig);
+    assert !reversed && !outside;
 }

@@ -20,7 +20,7 @@ fn fill(bytes: &mut [u8], used: usize)
         i += 1;
     }
 }
-fn check() -> bool
+fn check(msg: &mut [u8]) -> bool
     uses io
 {
     let mut key = [0u8; 1952];
@@ -33,10 +33,15 @@ fn check() -> bool
         return false;
     }
     fill(&mut ctx, c);
-    let mut msg = [0u8; 65535];
+    msg[0] = 42;
+    msg[1] = 43;
     let n = byte() as usize + 256 * byte() as usize;
-    fill(&mut msg, n);
-    mldsa65::verify(&key, &msg, n, &ctx, c, &sig)
+    let mut i: usize = 0;
+    while i < n decreases n - i {
+        msg[i + 2] = byte();
+        i += 1;
+    }
+    mldsa65::verify_range(&key, &msg, 2, 2 + n, &ctx, c, &sig)
 }
 fn main() -> u8
     uses io
@@ -52,7 +57,7 @@ fn main() -> u8
                 return 2;
             }
         };
-        let ok = check();
+        let ok = check(&mut scratch_bytes(65538));
         if ok != (expected == 1) {
             print_uint(i as u64);
             println();

@@ -8,3 +8,9 @@ pub fn verify(
     context_len: usize,
     sig: &[u8; 3309],
 ) -> bool;
+
+/// Verify the original bytes in message[start..end] without copying the message.
+pub fn verify_range(
+    key: &[u8; 1952], message: &[u8], start: usize, end: usize,
+    context: &[u8], context_len: usize, sig: &[u8; 3309],
+) -> bool;
