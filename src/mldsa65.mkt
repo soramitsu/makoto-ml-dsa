@@ -1,0 +1,686 @@
+use sha3::Algorithm;
+
+// FIPS 204 powers of the primitive 512th root of unity, in bit-reversed order.
+const ZETAS: [u32; 256] = [
+    1,
+    4808194,
+    3765607,
+    3761513,
+    5178923,
+    5496691,
+    5234739,
+    5178987,
+    7778734,
+    3542485,
+    2682288,
+    2129892,
+    3764867,
+    7375178,
+    557458,
+    7159240,
+    5010068,
+    4317364,
+    2663378,
+    6705802,
+    4855975,
+    7946292,
+    676590,
+    7044481,
+    5152541,
+    1714295,
+    2453983,
+    1460718,
+    7737789,
+    4795319,
+    2815639,
+    2283733,
+    3602218,
+    3182878,
+    2740543,
+    4793971,
+    5269599,
+    2101410,
+    3704823,
+    1159875,
+    394148,
+    928749,
+    1095468,
+    4874037,
+    2071829,
+    4361428,
+    3241972,
+    2156050,
+    3415069,
+    1759347,
+    7562881,
+    4805951,
+    3756790,
+    6444618,
+    6663429,
+    4430364,
+    5483103,
+    3192354,
+    556856,
+    3870317,
+    2917338,
+    1853806,
+    3345963,
+    1858416,
+    3073009,
+    1277625,
+    5744944,
+    3852015,
+    4183372,
+    5157610,
+    5258977,
+    8106357,
+    2508980,
+    2028118,
+    1937570,
+    4564692,
+    2811291,
+    5396636,
+    7270901,
+    4158088,
+    1528066,
+    482649,
+    1148858,
+    5418153,
+    7814814,
+    169688,
+    2462444,
+    5046034,
+    4213992,
+    4892034,
+    1987814,
+    5183169,
+    1736313,
+    235407,
+    5130263,
+    3258457,
+    5801164,
+    1787943,
+    5989328,
+    6125690,
+    3482206,
+    4197502,
+    7080401,
+    6018354,
+    7062739,
+    2461387,
+    3035980,
+    621164,
+    3901472,
+    7153756,
+    2925816,
+    3374250,
+    1356448,
+    5604662,
+    2683270,
+    5601629,
+    4912752,
+    2312838,
+    7727142,
+    7921254,
+    348812,
+    8052569,
+    1011223,
+    6026202,
+    4561790,
+    6458164,
+    6143691,
+    1744507,
+    1753,
+    6444997,
+    5720892,
+    6924527,
+    2660408,
+    6600190,
+    8321269,
+    2772600,
+    1182243,
+    87208,
+    636927,
+    4415111,
+    4423672,
+    6084020,
+    5095502,
+    4663471,
+    8352605,
+    822541,
+    1009365,
+    5926272,
+    6400920,
+    1596822,
+    4423473,
+    4620952,
+    6695264,
+    4969849,
+    2678278,
+    4611469,
+    4829411,
+    635956,
+    8129971,
+    5925040,
+    4234153,
+    6607829,
+    2192938,
+    6653329,
+    2387513,
+    4768667,
+    8111961,
+    5199961,
+    3747250,
+    2296099,
+    1239911,
+    4541938,
+    3195676,
+    2642980,
+    1254190,
+    8368000,
+    2998219,
+    141835,
+    8291116,
+    2513018,
+    7025525,
+    613238,
+    7070156,
+    6161950,
+    7921677,
+    6458423,
+    4040196,
+    4908348,
+    2039144,
+    6500539,
+    7561656,
+    6201452,
+    6757063,
+    2105286,
+    6006015,
+    6346610,
+    586241,
+    7200804,
+    527981,
+    5637006,
+    6903432,
+    1994046,
+    2491325,
+    6987258,
+    507927,
+    7192532,
+    7655613,
+    6545891,
+    5346675,
+    8041997,
+    2647994,
+    3009748,
+    5767564,
+    4148469,
+    749577,
+    4357667,
+    3980599,
+    2569011,
+    6764887,
+    1723229,
+    1665318,
+    2028038,
+    1163598,
+    5011144,
+    3994671,
+    8368538,
+    7009900,
+    3020393,
+    3363542,
+    214880,
+    545376,
+    7609976,
+    3105558,
+    7277073,
+    508145,
+    7826699,
+    860144,
+    3430436,
+    140244,
+    6866265,
+    6195333,
+    3123762,
+    2358373,
+    6187330,
+    5365997,
+    6663603,
+    2926054,
+    7987710,
+    8077412,
+    3531229,
+    4405932,
+    4606686,
+    1900052,
+    7598542,
+    1054478,
+    7648983,
+];
+
+#[derive(Copy)]
+struct ResponseVector {
+    coefficients: [u32; 1280],
+}
+
+fn plus(a: u32, b: u32) -> u32 {
+    (a + b) % 8380417
+}
+fn minus(a: u32, b: u32) -> u32 {
+    (a + 8380417 - b) % 8380417
+}
+fn times(a: u32, b: u32) -> u32 {
+    ((a as u64 * b as u64) % 8380417) as u32
+}
+
+// Algorithms 41 and 42 operate on residues in their ordinary representation.
+fn transform(a: &mut [u32; 256], inverse: bool) {
+    let mut stage: usize = 0;
+    let mut k = if inverse { 255usize } else { 1usize };
+    while stage < 8
+        decreases 8 - stage
+    {
+        let length = if inverse { 1usize << stage as u32 } else { 128usize >> stage as u32 };
+        let mut start: usize = 0;
+        while start < 256
+            decreases 256 - start
+        {
+            let z = ZETAS[k];
+            if inverse {
+                k -= 1;
+            } else {
+                k += 1;
+            }
+            let mut j = start;
+            while j < start + length
+                decreases start + length - j
+            {
+                let x = a[j];
+                let y = a[j + length];
+                if inverse {
+                    a[j] = plus(x, y);
+                    a[j + length] = times(z, minus(y, x));
+                } else {
+                    let t = times(z, y);
+                    a[j] = plus(x, t);
+                    a[j + length] = minus(x, t);
+                }
+                j += 1;
+            }
+            start += 2 * length;
+        }
+        stage += 1;
+    }
+    if inverse {
+        let mut j: usize = 0;
+        while j < 256
+            decreases 256 - j
+        {
+            a[j] = times(a[j], 8347681);
+            j += 1;
+        }
+    }
+}
+fn absorb_prefix(h: &mut sha3::Hasher, bytes: &[u8], used: usize) {
+    if used == bytes.len() {
+        sha3::update(&mut h, &bytes);
+        return;
+    }
+    let mut i: usize = 0;
+    while i < used
+        decreases used - i
+    {
+        let b = [bytes[i]];
+        sha3::update(&mut h, &b);
+        i += 1;
+    }
+}
+fn message_digest(
+    key: &[u8; 1952],
+    message: &[u8],
+    used: usize,
+    context: &[u8],
+    context_len: usize,
+) -> [u8; 64] {
+    let mut tr = [0u8; 64];
+    let ok = sha3::digest(Algorithm::Shake256, &key, &mut tr);
+    assert ok;
+    let mut h = sha3::new(Algorithm::Shake256);
+    sha3::update(&mut h, &tr);
+    let domain = [0u8, context_len as u8];
+    sha3::update(&mut h, &domain);
+    absorb_prefix(&mut h, &context, context_len);
+    absorb_prefix(&mut h, &message, used);
+    let mut mu = [0u8; 64];
+    let done = sha3::finalize(&h, &mut mu);
+    assert done;
+    mu
+}
+fn challenge(seed: &[u8; 48], poly: &mut [u32; 256]) -> bool {
+    let mut h = sha3::new(Algorithm::Shake256);
+    sha3::update(&mut h, &seed);
+    let mut xof = match sha3::reader(&h) {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let mut bit_bytes = [0u8; 8];
+    sha3::read(&mut xof, &mut bit_bytes);
+    let mut signs: u64 = 0;
+    let mut j: usize = 0;
+    while j < 8
+        decreases 8 - j
+    {
+        signs |= (bit_bytes[j] as u64) << ((8 * j) as u32);
+        j += 1;
+    }
+    let mut i: usize = 207;
+    let mut consumed: u64 = 0;
+    while i < 256 && consumed < u64::MAX
+        decreases u64::MAX - consumed
+    {
+        let mut one = [0u8; 1];
+        sha3::read(&mut xof, &mut one);
+        let pos = one[0] as usize;
+        if pos <= i {
+            poly[i] = poly[pos];
+            poly[pos] = if signs & 1 != 0 { 8380416u32 } else { 1u32 };
+            signs >>= 1;
+            i += 1;
+        }
+        consumed += 1;
+    }
+    i == 256
+}
+// Each signed coefficient is gamma1 minus its twenty-bit little-endian field.
+fn decode_z(sig: &[u8; 3309], row: usize, z: &mut [u32; 256]) -> bool {
+    let base = 48 + 640 * row;
+    let mut i: usize = 0;
+    while i < 128
+        decreases 128 - i
+    {
+        let at = base + 5 * i;
+        let lo = sig[at] as u32 | (sig[at + 1] as u32) << 8 | ((sig[at + 2] & 15) as u32) << 16;
+        let hi = (sig[at + 2] >> 4) as u32 | (sig[at + 3] as u32) << 4 | (sig[at + 4] as u32) << 12;
+        if lo <= 196 || hi <= 196 || lo >= 1048380 || hi >= 1048380 {
+            return false;
+        }
+        z[2 * i] = (8380417 + 524288 - lo) % 8380417;
+        z[2 * i + 1] = (8380417 + 524288 - hi) % 8380417;
+        i += 1;
+    }
+    true
+}
+fn response_vector(sig: &[u8; 3309], out: &mut ResponseVector) -> bool {
+    let mut row: usize = 0;
+    while row < 5
+        decreases 5 - row
+    {
+        let mut z = [0u32; 256];
+        let ok = decode_z(&sig, row, &mut z);
+        if !ok {
+            return false;
+        }
+        transform(&mut z, false);
+        let mut j: usize = 0;
+        while j < 256
+            decreases 256 - j
+        {
+            out.coefficients[256 * row + j] = z[j];
+            j += 1;
+        }
+        row += 1;
+    }
+    true
+}
+fn valid_hints(sig: &[u8; 3309]) -> bool {
+    let mut start: usize = 0;
+    let mut row: usize = 0;
+    while row < 6
+        decreases 6 - row
+    {
+        let end = sig[3303 + row] as usize;
+        if end < start || end > 55 {
+            return false;
+        }
+        let mut i = start;
+        while i < end
+            decreases end - i
+        {
+            if i > start && sig[3248 + i] <= sig[3248 + i - 1] {
+                return false;
+            }
+            i += 1;
+        }
+        start = end;
+        row += 1;
+    }
+    while start < 55
+        decreases 55 - start
+    {
+        if sig[3248 + start] != 0 {
+            return false;
+        }
+        start += 1;
+    }
+    true
+}
+// RejNTTPoly samples public entries directly in the NTT representation.
+fn add_matrix_product(
+    rho: &[u8; 32],
+    row: usize,
+    col: usize,
+    z: &ResponseVector,
+    acc: &mut [u32; 256],
+) -> bool {
+    let mut h = sha3::new(Algorithm::Shake128);
+    sha3::update(&mut h, &rho);
+    let position = [col as u8, row as u8];
+    sha3::update(&mut h, &position);
+    let mut xof = match sha3::reader(&h) {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let mut j: usize = 0;
+    let mut blocks: u64 = 0;
+    while j < 256 && blocks < u64::MAX
+        decreases u64::MAX - blocks
+    {
+        let mut buf = [0u8; 168];
+        sha3::read(&mut xof, &mut buf);
+        let mut at: usize = 0;
+        while at < 168 && j < 256
+            decreases 168 - at
+        {
+            let coef = buf[at] as u32
+                | (buf[at + 1] as u32) << 8
+                | ((buf[at + 2] & 127) as u32) << 16;
+            if coef < 8380417 {
+                acc[j] = plus(acc[j], times(coef, z.coefficients[col * 256 + j]));
+                j += 1;
+            }
+            at += 3;
+        }
+        blocks += 1;
+    }
+    j == 256
+}
+fn use_hint(r: u32, hint: bool) -> u8 {
+    // gamma2=(q-1)/32. A tie retains the positive low part. The orbit has 16 high parts.
+    let high = ((r + 261887) / 523776) & 15;
+    if !hint {
+        return high as u8;
+    }
+    let positive = r > high * 523776 && (high != 0 || r <= 261888);
+    if positive { ((high + 1) & 15) as u8 } else { ((high + 15) & 15) as u8 }
+}
+fn append_row(
+    h: &mut sha3::Hasher,
+    key: &[u8; 1952],
+    sig: &[u8; 3309],
+    row: usize,
+    rho: &[u8; 32],
+    z: &ResponseVector,
+    c: &[u32; 256],
+) -> bool {
+    let mut az = [0u32; 256];
+    let mut col: usize = 0;
+    while col < 5
+        decreases 5 - col
+    {
+        let ok = add_matrix_product(&rho, row, col, &z, &mut az);
+        if !ok {
+            return false;
+        }
+        col += 1;
+    }
+    let mut packed = [0u16; 256];
+    let valid = polynomial_encoding::decode(&key, 32 + row * 320, 10, &mut packed);
+    if !valid {
+        return false;
+    }
+    let mut t = [0u32; 256];
+    let mut i: usize = 0;
+    while i < 256
+        decreases 256 - i
+    {
+        t[i] = (packed[i] as u32) << 13;
+        i += 1;
+    }
+    transform(&mut t, false);
+    i = 0;
+    while i < 256
+        decreases 256 - i
+    {
+        az[i] = minus(az[i], times(c[i], t[i]));
+        i += 1;
+    }
+    transform(&mut az, true);
+    let mut cursor = if row == 0 { 0usize } else { sig[3303 + row - 1] as usize };
+    let end = sig[3303 + row] as usize;
+    let mut w = [0u8; 128];
+    i = 0;
+    while i < 256
+        decreases 256 - i
+    {
+        let hinted = cursor < end && sig[3248 + cursor] as usize == i;
+        if hinted {
+            cursor += 1;
+        }
+        w[i / 2] |= use_hint(az[i], hinted) << ((i % 2) * 4) as u32;
+        i += 1;
+    }
+    sha3::update(&mut h, &w);
+    true
+}
+fn nonzero(input: &[u8]) -> bool {
+    let mut i: usize = 0;
+    while i < input.len()
+        decreases input.len() - i
+    {
+        if input[i] != 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+pub fn verify(
+    key: &[u8; 1952],
+    message: &[u8],
+    used: usize,
+    context: &[u8],
+    context_len: usize,
+    sig: &[u8; 3309],
+) -> bool {
+    if used > message.len()
+        || context_len > 255
+        || context_len > context.len()
+        || !nonzero(&key)
+        || !nonzero(&sig)
+        || !valid_hints(&sig) {
+        return false;
+    }
+    let mut z = ResponseVector { coefficients: [0u32; 1280] };
+    let valid = response_vector(&sig, &mut z);
+    if !valid {
+        return false;
+    }
+    let mut seed = [0u8; 48];
+    let mut i: usize = 0;
+    while i < 48
+        decreases 48 - i
+    {
+        seed[i] = sig[i];
+        i += 1;
+    }
+    let mut c = [0u32; 256];
+    let challenge_ok = challenge(&seed, &mut c);
+    if !challenge_ok {
+        return false;
+    }
+    transform(&mut c, false);
+    let mut rho = [0u8; 32];
+    i = 0;
+    while i < 32
+        decreases 32 - i
+    {
+        rho[i] = key[i];
+        i += 1;
+    }
+    let mu = message_digest(&key, &message, used, &context, context_len);
+    let mut h = sha3::new(Algorithm::Shake256);
+    sha3::update(&mut h, &mu);
+    i = 0;
+    while i < 6
+        decreases 6 - i
+    {
+        let ok = append_row(&mut h, &key, &sig, i, &rho, &z, &c);
+        if !ok {
+            return false;
+        }
+        i += 1;
+    }
+    let mut expected = [0u8; 48];
+    let done = sha3::finalize(&h, &mut expected);
+    done && expected == seed
+}
+
+#[test]
+fn transform_and_hint_wraparound() {
+    let mut poly = [0u32; 256];
+    poly[0] = 8380416;
+    poly[71] = 1753;
+    poly[252] = 7962;
+    let original = poly;
+    transform(&mut poly, false);
+    transform(&mut poly, true);
+    assert poly == original;
+    let zero = use_hint(0, true);
+    let low = use_hint(1, true);
+    let tie = use_hint(261888, false);
+    let above = use_hint(261889, false);
+    let negative = use_hint(8380416, true);
+    assert zero == 15 && low == 1 && tie == 0 && above == 1 && negative == 15;
+}
+
+#[test]
+fn reject_hint_padding_and_response_norm() {
+    let mut sig = [0u8; 3309];
+    let empty = valid_hints(&sig);
+    assert empty;
+    sig[3248] = 1;
+    let padding = valid_hints(&sig);
+    assert !padding;
+    sig[3303] = 56;
+    let overflow = valid_hints(&sig);
+    assert !overflow;
+    let mut z = [0u32; 256];
+    let ok = decode_z(&sig, 0, &mut z);
+    assert !ok;
+}

@@ -1,0 +1,11 @@
+[package]
+name = "signature-reference"
+edition = "2024"
+version = "0.1.0"
+publish = false
+[workspace]
+[[bin]]
+name = "reference"
+path = "reference.rs"
+[dependencies]
+ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc"] }

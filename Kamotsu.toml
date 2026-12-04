@@ -1,0 +1,11 @@
+[package]
+name = "ml_dsa"
+version = "0.1.0"
+edition = "2027"
+[toolchain]
+makoto = "0.1.0"
+[library]
+modules = ["mldsa65"]
+[dependencies]
+module_lattice = { path = "../module_lattice" }
+sha3 = { path = "../sha3" }

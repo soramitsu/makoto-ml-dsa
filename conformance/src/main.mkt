@@ -1,0 +1,65 @@
+fn byte() -> u8
+    uses io
+{
+    match read_byte() {
+        Some(b) => b,
+        None => {
+            assert false;
+            0
+        }
+    }
+}
+fn fill(bytes: &mut [u8], used: usize)
+    uses io
+{
+    let mut i: usize = 0;
+    while i < used
+        decreases used - i
+    {
+        bytes[i] = byte();
+        i += 1;
+    }
+}
+fn check() -> bool
+    uses io
+{
+    let mut key = [0u8; 1952];
+    fill(&mut key, 1952);
+    let mut sig = [0u8; 3309];
+    fill(&mut sig, 3309);
+    let mut ctx = [0u8; 256];
+    let c = byte() as usize + 256 * byte() as usize;
+    if c > ctx.len() {
+        return false;
+    }
+    fill(&mut ctx, c);
+    let mut msg = [0u8; 65535];
+    let n = byte() as usize + 256 * byte() as usize;
+    fill(&mut msg, n);
+    mldsa65::verify(&key, &msg, n, &ctx, c, &sig)
+}
+fn main() -> u8
+    uses io
+{
+    let mut i: usize = 0;
+    let mut next = read_byte();
+    while next != None && i < 4096
+        decreases 4096 - i
+    {
+        let expected = match next {
+            Some(v) => v,
+            None => {
+                return 2;
+            }
+        };
+        let ok = check();
+        if ok != (expected == 1) {
+            print_uint(i as u64);
+            println();
+            return 1;
+        }
+        i += 1;
+        next = read_byte();
+    }
+    if next == None { 0 } else { 2 }
+}

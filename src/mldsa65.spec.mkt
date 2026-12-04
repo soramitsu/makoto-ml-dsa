@@ -1,0 +1,10 @@
+/// Verify an encoded pure ML-DSA-65 signature using the FIPS 204 external message interface.
+/// Both length arguments select initialized prefixes. The context can contain at most 255 bytes.
+pub fn verify(
+    key: &[u8; 1952],
+    message: &[u8],
+    used: usize,
+    context: &[u8],
+    context_len: usize,
+    sig: &[u8; 3309],
+) -> bool;
