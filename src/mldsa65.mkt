@@ -266,33 +266,35 @@ struct ResponseVector {
 }
 
 fn plus(a: u32, b: u32) -> u32 {
-    (a + b) % 8380417
+    ((a as u64 + b as u64) % 8380417) as u32
 }
 fn minus(a: u32, b: u32) -> u32 {
-    (a + 8380417 - b) % 8380417
+    // 513 moduli cover every u32 subtrahend.
+    ((a as u64 + 513 * 8380417 - b as u64) % 8380417) as u32
 }
 fn times(a: u32, b: u32) -> u32 {
     ((a as u64 * b as u64) % 8380417) as u32
 }
 
 // Algorithms 41 and 42 operate on residues in their ordinary representation.
+#[contract_model("sha256:a1b2d426c50983ae06c0cd570c1ffaf640fe7bcf09a1a442043d8545243462ae")]
 fn transform(a: &mut [u32; 256], inverse: bool) {
     let mut stage: usize = 0;
-    let mut k = if inverse { 255usize } else { 1usize };
     while stage < 8
         decreases 8 - stage
     {
-        let length = if inverse { 1usize << stage as u32 } else { 128usize >> stage as u32 };
+        let shift = if inverse { stage as u32 } else { 7 - stage as u32 };
+        let length = 1usize << shift;
         let mut start: usize = 0;
-        while start < 256
+        // A group spans two half-blocks. The forward twiddle indices
+        // begin at 128 / length, and the inverse ones descend from 255 / length.
+        while length >= 1 && length <= 128 && start <= 256 - 2 * length
             decreases 256 - start
         {
-            let z = ZETAS[k];
-            if inverse {
-                k -= 1;
-            } else {
-                k += 1;
-            }
+            let group = (start / 2) as u8;
+            let slot = if inverse { 255u8 - group } else { 128u8 + group };
+            let k = slot >> shift;
+            let z = ZETAS[k as usize];
             let mut j = start;
             while j < start + length
                 decreases start + length - j
@@ -330,7 +332,10 @@ fn message_digest(
     end: usize,
     context: &[u8],
     context_len: usize,
-) -> [u8; 64] {
+) -> [u8; 64]
+    requires start <= end && end <= message.len()
+    requires context_len <= context.len() && context_len <= 255
+{
     let mut tr = [0u8; 64];
     let ok = sha3::digest(Algorithm::Shake256, &key, &mut tr);
     assert ok;
@@ -384,7 +389,10 @@ fn challenge(seed: &[u8; 48], poly: &mut [u32; 256]) -> bool {
     i == 256
 }
 // Each signed coefficient is gamma1 minus its twenty-bit little-endian field.
-fn decode_z(sig: &[u8; 3309], row: usize, z: &mut [u32; 256]) -> bool {
+#[contract_model("sha256:4582c8ca363dc723999474acf5839fab33112c3b1c5420322080b4047d4b25d6")]
+fn decode_z(sig: &[u8; 3309], row: usize, z: &mut [u32; 256]) -> bool
+    requires row < 5
+{
     let base = 48 + 640 * row;
     let mut i: usize = 0;
     while i < 128
@@ -424,6 +432,7 @@ fn response_vector(sig: &[u8; 3309], out: &mut ResponseVector) -> bool {
     }
     true
 }
+#[contract_model("sha256:6ea737ae5cdc9e1a5c5880e31aa93a880a934ca586415878d33e3ed1e9f6fa1a")]
 fn valid_hints(sig: &[u8; 3309]) -> bool {
     let mut start: usize = 0;
     let mut row: usize = 0;
@@ -463,7 +472,9 @@ fn add_matrix_product(
     col: usize,
     z: &ResponseVector,
     acc: &mut [u32; 256],
-) -> bool {
+) -> bool
+    requires row < 6 && col < 5
+{
     let mut h = sha3::new(Algorithm::Shake128);
     sha3::update(&mut h, &rho);
     let position = [col as u8, row as u8];
@@ -482,7 +493,7 @@ fn add_matrix_product(
         let mut buf = [0u8; 168];
         sha3::read(&mut xof, &mut buf);
         let mut at: usize = 0;
-        while at < 168 && j < 256
+        while at <= 165 && j < 256
             decreases 168 - at
         {
             let coef = buf[at] as u32
@@ -498,9 +509,12 @@ fn add_matrix_product(
     }
     j == 256
 }
-fn use_hint(r: u32, hint: bool) -> u8 {
+#[contract_model("sha256:1bcf9e1dedb54b4fbc4346e42c18796e59bb3230b0e0ffb6fbbbe43b77986bfa")]
+fn use_hint(r: u32, hint: bool) -> u8
+    ensures result < 16
+{
     // gamma2=(q-1)/32. A tie retains the positive low part. The orbit has 16 high parts.
-    let high = ((r + 261887) / 523776) & 15;
+    let high = (((r as u64 + 261887) / 523776) & 15) as u32;
     if !hint {
         return high as u8;
     }
@@ -515,7 +529,9 @@ fn append_row(
     rho: &[u8; 32],
     z: &ResponseVector,
     c: &[u32; 256],
-) -> bool {
+) -> bool
+    requires row < 6
+{
     let mut az = [0u32; 256];
     let mut col: usize = 0;
     while col < 5
@@ -551,6 +567,9 @@ fn append_row(
     transform(&mut az, true);
     let mut cursor = if row == 0 { 0usize } else { sig[3303 + row - 1] as usize };
     let end = sig[3303 + row] as usize;
+    if end > 55 || cursor > end {
+        return false;
+    }
     let mut w = [0u8; 128];
     i = 0;
     while i < 256

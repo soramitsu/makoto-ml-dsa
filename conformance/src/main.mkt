@@ -44,7 +44,7 @@ fn check(msg: &mut [u8]) -> bool
     mldsa65::verify_range(&key, &msg, 2, 2 + n, &ctx, c, &sig)
 }
 fn main() -> u8
-    uses io
+    uses io, alloc
 {
     let mut i: usize = 0;
     let mut next = read_byte();

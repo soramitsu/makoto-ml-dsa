@@ -7,10 +7,18 @@ pub fn verify(
     context: &[u8],
     context_len: usize,
     sig: &[u8; 3309],
-) -> bool;
+) -> bool
+    ensures result ==> used <= message.len() && context_len <= context.len() && context_len <= 255;
 
 /// Verify the original bytes in message[start..end] without copying the message.
 pub fn verify_range(
     key: &[u8; 1952], message: &[u8], start: usize, end: usize,
     context: &[u8], context_len: usize, sig: &[u8; 3309],
-) -> bool;
+) -> bool
+    ensures result ==> start <= end && end <= message.len()
+        && context_len <= context.len() && context_len <= 255;
+
+example verify([0u8; 1952], [], 0, [], 0, [0u8; 3309]) == false;
+example verify([1u8; 1952], [], 1, [], 0, [1u8; 3309]) != true;
+example verify_range([1u8; 1952], b"abc", 3, 2, [], 0, [1u8; 3309]) == false;
+example verify_range([1u8; 1952], b"abc", 0, 3, [1u8; 256], 256, [1u8; 3309]) != true;
